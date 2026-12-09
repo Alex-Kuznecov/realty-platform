@@ -10,10 +10,13 @@ erDiagram
   property ||--o{ property_attribute : "доп. характеристики"
   attribute_definition ||--o{ property_attribute : ""
   attribute_definition ||--o{ attribute_for_type : "для каких типов"
+  region ||--o{ gar_address : ""
+  gar_address ||--o{ gar_address : "помещение в здании"
 
   cadastral_object {
     string number PK "52:18:0060123:456"
-    string quarter_number FK
+    string quarter_number FK "вычисляется из номера"
+    enum data_source "nspd или fd_gko"
     string kind_code FK
     string permitted_use_code FK
     string land_category_code FK
@@ -35,7 +38,7 @@ erDiagram
   }
   property_cadastral {
     uuid property_id PK,FK
-    string cadastral_number PK,FK
+    string cadastral_number PK,FK "уникален: 1 номер = 1 объект"
     enum role "main, building, land"
     enum source "text, duplicate..."
   }
@@ -75,6 +78,13 @@ erDiagram
   region {
     string code PK "52"
     string name
+  }
+  gar_address {
+    uuid object_guid PK
+    uuid parent_guid FK
+    enum level "house, room, stead"
+    string full_address
+    string cadastral_number "по сведениям ГАР"
   }
   district {
     int id PK

@@ -38,7 +38,6 @@ from sqlalchemy import (
     Enum,
     Float,
     ForeignKey,
-    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -46,6 +45,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    Computed,
     func,
     text,
 )
@@ -101,6 +101,26 @@ class CadastralRole(str, enum.Enum):
     MAIN = "main"  # квартира, участок, здание — единственный номер
     BUILDING = "building"  # дом в составном объекте
     LAND = "land"  # участок под домом
+
+
+class DataSource(str, enum.Enum):
+    """Откуда взяты сведения о кадастровом объекте."""
+
+    NSPD = "nspd"
+    FD_GKO = "fd_gko"  # фонд данных государственной кадастровой оценки
+
+
+class AddressLevel(str, enum.Enum):
+    HOUSE = "house"  # здание
+    ROOM = "room"  # помещение (квартира)
+    STEAD = "stead"  # земельный участок
+
+
+class TorgiBidKind(str, enum.Enum):
+    """Что продаётся на торгах. Цены продажи и аренды несравнимы между собой."""
+
+    SALE = "sale"  # продажа в собственность
+    LEASE = "lease"  # право аренды (цена — обычно годовая плата)
 
 
 class ReviewKind(str, enum.Enum):
@@ -206,7 +226,15 @@ class CadastralObject(Base):
     __tablename__ = "cadastral_object"
 
     number: Mapped[str] = mapped_column(String(32), primary_key=True)  # «52:18:0060123:456»
-    quarter_number: Mapped[str] = mapped_column(ForeignKey("cadastral_quarter.number"), index=True)
+    # Квартал — первые три части номера. Вычисляется базой из номера,
+    # поэтому противоречия «номер из одного квартала, квартал другой» не бывает.
+    quarter_number: Mapped[str] = mapped_column(
+        String(24),
+        ForeignKey("cadastral_quarter.number"),
+        Computed("split_part(number, ':', 1) || ':' || split_part(number, ':', 2) || ':' || split_part(number, ':', 3)", persisted=True),
+        index=True,
+    )
+    data_source: Mapped[DataSource] = mapped_column(pg_enum(DataSource, "data_source"), server_default="nspd")
     kind_code: Mapped[str | None] = mapped_column(ForeignKey("object_kind.code"), index=True)
     purpose: Mapped[str | None] = mapped_column(String(255))  # назначение здания/помещения
     permitted_use_code: Mapped[str | None] = mapped_column(ForeignKey("permitted_use.code"), index=True)
@@ -275,6 +303,10 @@ class PropertyCadastral(Base):
     real_property: Mapped[Property] = relationship(back_populates="cadastral_links")
     cadastral_object: Mapped[CadastralObject] = relationship()
 
+    # Один кадастровый номер — один объект платформы (это и есть правило склейки дублей).
+    # Поэтому номер сам по себе — ключ, и роль/источник от него зависят законно (НФБК).
+    __table_args__ = (UniqueConstraint("cadastral_number", name="uq_cadastral_number_one_property"),)
+
 
 # ---------- расширяемые характеристики: свои для каждого типа ----------
 
@@ -303,6 +335,9 @@ class AttributeForType(Base):
     attribute_code: Mapped[str] = mapped_column(ForeignKey("attribute_definition.code"), primary_key=True)
     object_type: Mapped[str] = mapped_column(String(64), primary_key=True)
     position: Mapped[int] = mapped_column(SmallInteger)
+
+    # У типа на каждом месте одна колонка: (тип, место) — тоже ключ.
+    __table_args__ = (UniqueConstraint("object_type", "position"),)
 
 
 class PropertyAttribute(Base):
@@ -347,6 +382,7 @@ class Listing(Base):
     property_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("property.id"), index=True)
     source_category: Mapped[str | None] = mapped_column(String(255))  # категория на площадке
     declared_address: Mapped[str | None] = mapped_column(Text)  # поле «Адрес»: справочно, ни на что не влияет
+    source_modified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # lastmod из карты сайта площадки
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
@@ -357,8 +393,6 @@ class Listing(Base):
 
     __table_args__ = (
         UniqueConstraint("source", "external_id"),
-        # Нужен для составного внешнего ключа из deal_match (см. ниже).
-        UniqueConstraint("id", "property_id", name="uq_listing_id_property"),
         Index("ix_listing_active", "property_id", postgresql_where="removed_at IS NULL"),
     )
 
@@ -443,25 +477,81 @@ class RosreestrDeal(Base):
 
 
 class DealMatch(Base):
-    """Привязка сделки к объекту и, если есть, к его снятому объявлению.
+    """Привязка сделки к объекту.
 
-    Составной внешний ключ (listing_id, property_id) гарантирует, что
-    объявление принадлежит именно этому объекту — противоречие невозможно.
+    Объявление здесь не хранится: оно однозначно определяется объектом
+    (снятое объявление этого объекта, ближайшее к кварталу сделки).
+    Если хранить и объект, и объявление, то «объявление → объект» было бы
+    зависимостью от неключевого поля — нарушение НФБК. Объявление отдаёт
+    представление deal_with_listing.
     """
 
     __tablename__ = "deal_match"
 
     deal_id: Mapped[int] = mapped_column(ForeignKey("rosreestr_deal.id", ondelete="CASCADE"), primary_key=True)
     property_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("property.id"), index=True)
-    listing_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     confidence: Mapped[float] = mapped_column(Float)
     method: Mapped[str] = mapped_column(String(64))
 
-    __table_args__ = (
-        ForeignKeyConstraint(
-            ["listing_id", "property_id"], ["listing.id", "listing.property_id"], name="fk_deal_listing_same_property"
-        ),
-    )
+
+# =====================================================================
+# Справочник адресов ГАР (бывший ФИАС) — открытые данные ФНС
+# =====================================================================
+
+
+class GarAddress(Base):
+    """Адресный объект ГАР: здание, помещение или участок, часто с кадастровым номером.
+
+    Нужен, чтобы по адресу из текста объявления найти кадастровый номер,
+    не обращаясь к НСПД. Номер здесь — сведения ГАР, а не ссылка: объекта
+    с этим номером может ещё не быть в cadastral_object.
+    """
+
+    __tablename__ = "gar_address"
+
+    object_guid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    parent_guid: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("gar_address.object_guid"), index=True)  # помещение → здание
+    level: Mapped[AddressLevel] = mapped_column(pg_enum(AddressLevel, "address_level"))
+    region_code: Mapped[str] = mapped_column(ForeignKey("region.code"))
+    full_address: Mapped[str] = mapped_column(Text)  # нормализованная строка для поиска
+    number: Mapped[str | None] = mapped_column(String(64))  # номер дома, квартиры или участка
+    cadastral_number: Mapped[str | None] = mapped_column(String(32), index=True)
+    is_actual: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+
+
+# =====================================================================
+# ГИС «Торги» (torgi.gov.ru) — открытые данные
+# =====================================================================
+
+
+class TorgiLot(Base):
+    """Лот торгов: продажа или аренда государственного, муниципального
+    имущества и земли, имущества должников.
+
+    У лота обычно есть кадастровый номер — по нему лот соединяется
+    с cadastral_object и объектом платформы без отдельной ссылки.
+    Итоговая цена торгов — реальная цена сделки.
+    """
+
+    __tablename__ = "torgi_lot"
+
+    lot_id: Mapped[str] = mapped_column(String(64), primary_key=True)  # идентификатор лота в ГИС «Торги»
+    notice_number: Mapped[str] = mapped_column(String(64), index=True)  # номер извещения
+    bid_kind: Mapped[TorgiBidKind] = mapped_column(pg_enum(TorgiBidKind, "torgi_bid_kind"), index=True)
+    status: Mapped[str] = mapped_column(String(64), index=True)  # приём заявок, состоялся, не состоялся…
+    cadastral_number: Mapped[str | None] = mapped_column(String(32), index=True)
+    region_code: Mapped[str] = mapped_column(ForeignKey("region.code"))
+    address: Mapped[str | None] = mapped_column(Text)
+    area: Mapped[float | None] = mapped_column(Float)
+    permitted_use_text: Mapped[str | None] = mapped_column(Text)
+    start_price: Mapped[Decimal | None] = mapped_column(Numeric(16, 2))
+    final_price: Mapped[Decimal | None] = mapped_column(Numeric(16, 2))  # цена по итогам торгов
+    price_is_annual: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))  # для аренды: годовая плата
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    auction_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    last_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    url: Mapped[str] = mapped_column(Text)  # карточка лота на torgi.gov.ru
+    raw_lot: Mapped[dict | None] = mapped_column(JSONB)  # архивная копия исходных данных
 
 
 # =====================================================================
@@ -477,8 +567,9 @@ class Review(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     kind: Mapped[ReviewKind] = mapped_column(pg_enum(ReviewKind, "review_kind"))
+    # Объект, опубликованный как «Спорное», — это объект объявления (listing.property_id).
+    # Отдельно его не храним: иначе «объявление → объект» дублировалось бы (НФБК).
     listing_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("listing.id"), index=True)
-    property_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("property.id"), index=True)  # объект, опубликованный как «Спорное»
     candidate_property_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("property.id"))  # с чем возможно склеить
     candidate_cadastral_number: Mapped[str | None] = mapped_column(ForeignKey("cadastral_object.number"))
     score: Mapped[float] = mapped_column(Float)
@@ -537,9 +628,11 @@ LEFT JOIN LATERAL (
     SELECT price FROM listing_snapshot s WHERE s.listing_id = l.id ORDER BY captured_at ASC LIMIT 1
 ) first ON TRUE;
 
--- Пометка «Спорное»: есть непроверенный спорный случай по объекту.
+-- Пометка «Спорное»: есть непроверенный спорный случай по объекту объявления.
 CREATE OR REPLACE VIEW property_disputed AS
-SELECT DISTINCT property_id FROM review WHERE status = 'pending';
+SELECT DISTINCT l.property_id
+FROM review r JOIN listing l ON l.id = r.listing_id
+WHERE r.status = 'pending' AND l.property_id IS NOT NULL;
 
 -- Период сделки Росреестра в датах — для фильтра «период».
 CREATE OR REPLACE VIEW rosreestr_deal_period AS
@@ -548,4 +641,14 @@ SELECT
     make_date(d.year, (d.quarter - 1) * 3 + 1, 1) AS period_start,
     (make_date(d.year, (d.quarter - 1) * 3 + 1, 1) + INTERVAL '3 months' - INTERVAL '1 day')::date AS period_end
 FROM rosreestr_deal d;
+
+-- Сделка и снятое объявление того же объекта, ближайшее по времени к кварталу сделки.
+CREATE OR REPLACE VIEW deal_with_listing AS
+SELECT
+    m.deal_id, m.property_id, m.confidence, m.method,
+    (SELECT l.id FROM listing l
+     WHERE l.property_id = m.property_id AND l.removed_at IS NOT NULL
+     ORDER BY abs(EXTRACT(EPOCH FROM l.removed_at - make_date(d.year, (d.quarter - 1) * 3 + 2, 15)))
+     LIMIT 1) AS listing_id
+FROM deal_match m JOIN rosreestr_deal d ON d.id = m.deal_id;
 """

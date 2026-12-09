@@ -5,9 +5,8 @@ erDiagram
   listing_snapshot ||--o{ extracted_value : "найдено в тексте"
   rosreestr_deal ||--o| deal_match : ""
   property ||--o{ deal_match : ""
-  listing ||--o{ deal_match : "снятое объявление"
-  listing ||--o{ review : ""
-  property ||--o{ review : "спорный объект"
+  listing ||--o{ review : "объект объявления становится Спорным"
+  property ||--o{ review : "кандидат на склейку"
   review ||--o{ review_rule : "сработавшие правила"
   app_user ||--o{ review : "решил"
 
@@ -18,6 +17,7 @@ erDiagram
     string url "ссылка на оригинал"
     uuid property_id FK
     string declared_address "поле Адрес: справочно"
+    datetime source_modified_at "lastmod из карты сайта"
     datetime first_seen_at
     datetime removed_at "заполнено: в Архиве"
   }
@@ -55,14 +55,13 @@ erDiagram
   deal_match {
     bigint deal_id PK,FK
     uuid property_id FK
-    uuid listing_id FK
     float confidence
   }
   review {
     bigint id PK
     enum kind "duplicate, nspd_binding"
     uuid listing_id FK
-    uuid property_id FK
+    uuid candidate_property_id FK
     float score
     enum status "pending: Спорное"
   }
@@ -70,6 +69,18 @@ erDiagram
     bigint review_id PK,FK
     string rule_code PK
     float score
+  }
+  torgi_lot {
+    string lot_id PK
+    string notice_number
+    enum bid_kind "sale или lease"
+    string status
+    string cadastral_number "связь с объектом по номеру"
+    decimal start_price
+    decimal final_price "цена по итогам"
+    bool price_is_annual
+    datetime auction_at
+    string url
   }
   app_user {
     uuid id PK
