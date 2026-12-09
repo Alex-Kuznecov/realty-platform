@@ -524,6 +524,15 @@ class GarAddress(Base):
 # =====================================================================
 
 
+class TorgiStatus(Base):
+    """Справочник статусов торгов: какой статус означает, что сделка состоялась."""
+
+    __tablename__ = "torgi_status"
+
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)  # статус как в ГИС «Торги»
+    is_success: Mapped[bool] = mapped_column(Boolean)  # торги состоялись, есть итоговая цена
+
+
 class TorgiLot(Base):
     """Лот торгов: продажа или аренда государственного, муниципального
     имущества и земли, имущества должников.
@@ -538,7 +547,7 @@ class TorgiLot(Base):
     lot_id: Mapped[str] = mapped_column(String(64), primary_key=True)  # идентификатор лота в ГИС «Торги»
     notice_number: Mapped[str] = mapped_column(String(64), index=True)  # номер извещения
     bid_kind: Mapped[TorgiBidKind] = mapped_column(pg_enum(TorgiBidKind, "torgi_bid_kind"), index=True)
-    status: Mapped[str] = mapped_column(String(64), index=True)  # приём заявок, состоялся, не состоялся…
+    status: Mapped[str] = mapped_column(ForeignKey("torgi_status.code"), index=True)  # приём заявок, состоялся, не состоялся…
     cadastral_number: Mapped[str | None] = mapped_column(String(32), index=True)
     region_code: Mapped[str] = mapped_column(ForeignKey("region.code"))
     address: Mapped[str | None] = mapped_column(Text)
@@ -651,4 +660,49 @@ SELECT
      ORDER BY abs(EXTRACT(EPOCH FROM l.removed_at - make_date(d.year, (d.quarter - 1) * 3 + 2, 15)))
      LIMIT 1) AS listing_id
 FROM deal_match m JOIN rosreestr_deal d ON d.id = m.deal_id;
+
+-- Статус записи в «Архиве»: что известно о судьбе снятого объявления.
+-- Порядок важен: подтверждённая сделка важнее перевыставления.
+--   deal_rosreestr — к объекту привязана сделка Росреестра в окне вокруг даты снятия
+--   deal_torgi     — по кадастровому номеру объекта прошли успешные торги
+--   relisted       — объект снова продаётся (новое объявление или живое на другой площадке)
+--   not_confirmed  — подтверждения нет (или Росреестр ещё не опубликовал квартал)
+-- Окно: квартал сделки начинается не раньше чем за 3 месяца до снятия
+-- и не позже чем через 9 месяцев после него.
+CREATE OR REPLACE VIEW listing_archive_status AS
+SELECT
+    l.id AS listing_id,
+    l.property_id,
+    l.removed_at,
+    CASE
+        WHEN EXISTS (
+            SELECT 1 FROM deal_match m JOIN rosreestr_deal d ON d.id = m.deal_id
+            WHERE m.property_id = l.property_id
+              AND make_date(d.year, (d.quarter - 1) * 3 + 1, 1)
+                  BETWEEN (l.removed_at - INTERVAL '3 months')::date AND (l.removed_at + INTERVAL '9 months')::date
+        ) THEN 'deal_rosreestr'
+        WHEN EXISTS (
+            SELECT 1 FROM property_cadastral pc
+            JOIN torgi_lot t ON t.cadastral_number = pc.cadastral_number
+            JOIN torgi_status ts ON ts.code = t.status AND ts.is_success
+            WHERE pc.property_id = l.property_id
+              AND t.auction_at BETWEEN l.removed_at - INTERVAL '3 months' AND l.removed_at + INTERVAL '9 months'
+        ) THEN 'deal_torgi'
+        WHEN EXISTS (
+            SELECT 1 FROM listing o
+            WHERE o.property_id = l.property_id AND o.id <> l.id
+              AND (o.removed_at IS NULL OR o.first_seen_at > l.removed_at)
+        ) THEN 'relisted'
+        ELSE 'not_confirmed'
+    END AS archive_status
+FROM listing l
+WHERE l.removed_at IS NOT NULL;
 """
+
+# Подписи статусов архива для сайта.
+ARCHIVE_STATUS_TITLES = {
+    "deal_rosreestr": "Сделка подтверждена (Росреестр)",
+    "deal_torgi": "Сделка подтверждена (торги)",
+    "relisted": "Перевыставлено",
+    "not_confirmed": "Снято, сделка не подтверждена",
+}
