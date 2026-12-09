@@ -1,0 +1,80 @@
+erDiagram
+  property ||--o{ listing : "объявления об объекте"
+  listing ||--|{ listing_snapshot : "история цен"
+  listing ||--o{ listing_photo : "ссылки на фото"
+  listing_snapshot ||--o{ extracted_value : "найдено в тексте"
+  rosreestr_deal ||--o| deal_match : ""
+  property ||--o{ deal_match : ""
+  listing ||--o{ deal_match : "снятое объявление"
+  listing ||--o{ review : ""
+  property ||--o{ review : "спорный объект"
+  review ||--o{ review_rule : "сработавшие правила"
+  app_user ||--o{ review : "решил"
+
+  listing {
+    uuid id PK
+    enum source "avito, cian..."
+    string external_id "номер на площадке"
+    string url "ссылка на оригинал"
+    uuid property_id FK
+    string declared_address "поле Адрес: справочно"
+    datetime first_seen_at
+    datetime removed_at "заполнено: в Архиве"
+  }
+  listing_snapshot {
+    bigint id PK
+    uuid listing_id FK
+    datetime captured_at
+    decimal price
+    text description "не показываем"
+  }
+  listing_photo {
+    uuid listing_id PK,FK
+    int position PK
+    string url
+    string perceptual_hash
+  }
+  extracted_value {
+    bigint snapshot_id PK,FK
+    string field PK "area, floor, cadastral_number"
+    int ordinal PK
+    string value
+    string origin "description, extra_info"
+  }
+  rosreestr_deal {
+    bigint id PK
+    int year
+    int quarter "1-4"
+    string quarter_number FK "кадастровый квартал"
+    string street
+    int build_year
+    int floor
+    float area
+    decimal price
+  }
+  deal_match {
+    bigint deal_id PK,FK
+    uuid property_id FK
+    uuid listing_id FK
+    float confidence
+  }
+  review {
+    bigint id PK
+    enum kind "duplicate, nspd_binding"
+    uuid listing_id FK
+    uuid property_id FK
+    float score
+    enum status "pending: Спорное"
+  }
+  review_rule {
+    bigint review_id PK,FK
+    string rule_code PK
+    float score
+  }
+  app_user {
+    uuid id PK
+    string email
+    string password_hash
+    datetime email_confirmed_at
+    enum role "realtor, appraiser, admin"
+  }

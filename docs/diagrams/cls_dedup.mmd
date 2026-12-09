@@ -1,0 +1,48 @@
+classDiagram
+  direction TB
+  class DeduplicationService {
+    -list~MatchRule~ rules
+    -list~Veto~ vetoes
+    -float auto_merge = 0.9
+    -float review_from = 0.6
+    +find_number_from_duplicate(extracted) str
+    +resolve(obj) MatchResult
+  }
+  class MatchRule {
+    <<interface>>
+    +applies_to(object_type) bool
+    +score(obj, candidate) float
+  }
+  class SameCadastralNumber
+  class SameTextAddressAndFlat
+  class SameHouseAndAttributes
+  class AttributesAndPhotos
+  class HouseWithLand
+  class Veto {
+    <<interface>>
+    +different(obj, candidate) bool
+  }
+  class ReviewQueue {
+    +add(listing, candidate, score, rules)
+    +decide(review_id, decision, moderator)
+  }
+  class ListingLifecycleService {
+    +add_snapshot(listing, price, text)
+    +mark_seen(listing)
+    +mark_removed(listing, when)
+  }
+  class RosreestrDealImporter {
+    +import_quarter(year, quarter)
+  }
+  class DealMatcher {
+    +match(deal) DealMatch
+  }
+  DeduplicationService o-- MatchRule
+  DeduplicationService o-- Veto
+  DeduplicationService --> ReviewQueue : балл 0,6-0,9
+  MatchRule <|.. SameCadastralNumber
+  MatchRule <|.. SameTextAddressAndFlat
+  MatchRule <|.. SameHouseAndAttributes
+  MatchRule <|.. AttributesAndPhotos
+  MatchRule <|.. HouseWithLand
+  RosreestrDealImporter --> DealMatcher

@@ -1,0 +1,83 @@
+erDiagram
+  object_kind ||--o{ cadastral_object : "вид объекта"
+  permitted_use ||--o{ cadastral_object : "ВРИ"
+  land_category ||--o{ cadastral_object : "категория земель"
+  cadastral_quarter ||--o{ cadastral_object : "в квартале"
+  region ||--o{ cadastral_quarter : ""
+  region ||--o{ district : ""
+  cadastral_object ||--o{ property_cadastral : ""
+  property ||--|{ property_cadastral : "1 или 2 номера"
+  property ||--o{ property_attribute : "доп. характеристики"
+  attribute_definition ||--o{ property_attribute : ""
+  attribute_definition ||--o{ attribute_for_type : "для каких типов"
+
+  cadastral_object {
+    string number PK "52:18:0060123:456"
+    string quarter_number FK
+    string kind_code FK
+    string permitted_use_code FK
+    string land_category_code FK
+    string purpose "назначение"
+    string address "адрес по НСПД"
+    float area
+    decimal cadastral_value
+    int build_year
+    string wall_material
+    geometry boundary "контур"
+  }
+  property {
+    uuid id PK
+    string kind_code FK
+    string object_type "квартира, дом..."
+    bool is_composite "дом с участком"
+    enum location_status
+    string text_address "если нет КН"
+  }
+  property_cadastral {
+    uuid property_id PK,FK
+    string cadastral_number PK,FK
+    enum role "main, building, land"
+    enum source "text, duplicate..."
+  }
+  property_attribute {
+    uuid property_id PK,FK
+    string attribute_code PK,FK
+    string value_text
+    float value_number
+    bool value_bool
+  }
+  attribute_definition {
+    string code PK "utilities, renovation, red_line"
+    string title "заголовок колонки"
+    enum value_type
+  }
+  attribute_for_type {
+    string attribute_code PK,FK
+    string object_type PK
+    int position
+  }
+  permitted_use {
+    string code PK "2.1"
+    string name
+  }
+  object_kind {
+    string code PK
+    string name
+  }
+  land_category {
+    string code PK
+    string name
+  }
+  cadastral_quarter {
+    string number PK "52:18:0060123"
+    geometry centroid
+  }
+  region {
+    string code PK "52"
+    string name
+  }
+  district {
+    int id PK
+    string name
+    geometry boundary
+  }

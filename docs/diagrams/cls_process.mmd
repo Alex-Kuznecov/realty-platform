@@ -1,0 +1,53 @@
+classDiagram
+  direction LR
+  class ListingProcessor {
+    +process(listing_id)
+  }
+  class TextExtractor {
+    +extract(card) Extracted
+  }
+  class CadastralNumberFinder {
+    +find(text) list~CadastralFinding~
+  }
+  class AddressTextFinder {
+    +find(text) str
+  }
+  class FieldsExtractor {
+    +area, floor, rooms из полей площадки
+  }
+  class Extracted {
+    +list~str~ cadastral_numbers
+    +str text_address
+    +float area
+    +int floor
+    +int rooms
+  }
+  class EnrichmentService {
+    +by_number(kn) CadastralObject
+    +by_address(address) CadastralObject
+  }
+  class AddressRegistry {
+    +find_number(address) str
+  }
+  class CadastreClient {
+    <<interface>>
+    +get(kn) dict
+  }
+  class NspdClient
+  class OcrService {
+    ОТЛОЖЕНО на пилоте
+  }
+  class DeduplicationService
+  class ListingLifecycleService
+  ListingProcessor --> TextExtractor : 1 найти в тексте
+  ListingProcessor --> DeduplicationService : 2 КН у дубля и 4 склейка
+  ListingProcessor --> EnrichmentService : 3 сведения НСПД
+  ListingProcessor --> ListingLifecycleService : 5 сохранить
+  ListingProcessor ..> OcrService : позже
+  TextExtractor *-- CadastralNumberFinder
+  TextExtractor *-- AddressTextFinder
+  TextExtractor *-- FieldsExtractor
+  TextExtractor ..> Extracted : создаёт
+  EnrichmentService --> AddressRegistry : ГАР, ФД ГКО
+  EnrichmentService --> CadastreClient
+  CadastreClient <|.. NspdClient

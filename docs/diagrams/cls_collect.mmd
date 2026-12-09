@@ -1,0 +1,60 @@
+classDiagram
+  direction LR
+  class CrawlScheduler {
+    +plan_sitemap(source, region)
+    +plan_recheck()
+    +plan_rosreestr_import()
+  }
+  class Task {
+    +str kind
+    +dict payload
+    +datetime run_after
+    +int attempts
+  }
+  class SourceAdapter {
+    <<abstract>>
+    #Transport transport
+    #CardMapper mapper
+    +read_sitemap(region) list~ListingRef~
+    +fetch_card(ref) RawCard
+    +check_alive(listing) AliveStatus
+  }
+  class CianAdapter
+  class DomclickAdapter
+  class YandexRealtyAdapter
+  class AvitoAdapter
+  class CardMapper {
+    <<interface>>
+    +to_common(raw) ParsedCard
+  }
+  class ParsedCard {
+    +Source source
+    +str external_id
+    +str url
+    +Decimal price
+    +str description
+    +str extra_info
+    +str declared_address
+    +list~str~ photo_urls
+    +str category
+  }
+  class Transport {
+    <<interface>>
+    +get(url) Response
+  }
+  class HttpTransport {
+    +float min_delay
+  }
+  class BrowserTransport {
+    запускает Chromium без окна
+  }
+  CrawlScheduler ..> Task : создаёт
+  SourceAdapter <|-- CianAdapter
+  SourceAdapter <|-- DomclickAdapter
+  SourceAdapter <|-- YandexRealtyAdapter
+  SourceAdapter <|-- AvitoAdapter
+  SourceAdapter --> Transport
+  SourceAdapter --> CardMapper
+  CardMapper ..> ParsedCard : создаёт
+  Transport <|.. HttpTransport
+  Transport <|.. BrowserTransport

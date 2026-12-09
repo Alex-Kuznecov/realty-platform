@@ -1,0 +1,22 @@
+sequenceDiagram
+  autonumber
+  participant T as Таймер
+  participant LC as ListingLifecycleService
+  participant AD as Адаптер площадки
+  participant SITE as Площадка
+  participant DB as PostgreSQL
+
+  T->>LC: ночная проверка (раз в сутки)
+  LC->>DB: объявления, пропавшие из карты сайта или не виденные N дней
+  DB-->>LC: список
+  loop по каждому
+    LC->>AD: проверить по сохранённой ссылке
+    AD->>SITE: открыть карточку
+    alt «снято с публикации» или страница не найдена
+      SITE-->>AD: снято
+      LC->>DB: записать дату снятия: объявление переходит в Архив
+    else объявление живо
+      SITE-->>AD: текущая цена
+      LC->>DB: новый снимок, если цена изменилась
+    end
+  end

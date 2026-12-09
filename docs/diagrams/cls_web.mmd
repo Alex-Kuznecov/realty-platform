@@ -1,0 +1,62 @@
+classDiagram
+  direction TB
+  class ListingsAPI {
+    GET /api/listings
+    GET /api/map/points
+    GET /api/objects/id
+    GET /api/export.xlsx
+  }
+  class AuthAPI {
+    POST /api/register
+    GET /api/confirm-email
+    POST /api/login
+  }
+  class RealtorAPI {
+    /api/saved-searches
+    /api/favorites
+    /api/notifications
+  }
+  class AdminAPI {
+    /api/admin/reviews
+    /api/admin/coverage
+  }
+  class SearchService {
+    +search(filter, user, page) Page
+  }
+  class MapService {
+    +points(filter, bbox, zoom) GeoJSON
+  }
+  class ExportService {
+    +to_xlsx(filter, user) bytes
+  }
+  class NotificationService {
+    +check_new_listings()
+    +unread_count(user) int
+  }
+  class ListingFilter {
+    +Section section
+    +list~str~ kind_codes
+    +list~str~ permitted_use_codes
+    +list~str~ land_categories
+    +list~int~ districts
+    +Range price
+    +Range area
+    +Period period
+    +str period_by
+    +bool show_land_with_house
+    +bool hide_disputed
+    +defaults() ListingFilter
+  }
+  class Section {
+    <<enumeration>>
+    ACTIVE
+    ARCHIVE
+  }
+  ListingsAPI --> SearchService
+  ListingsAPI --> MapService
+  ListingsAPI --> ExportService
+  RealtorAPI --> NotificationService
+  ExportService --> SearchService
+  SearchService ..> ListingFilter
+  MapService ..> ListingFilter
+  ListingFilter --> Section
