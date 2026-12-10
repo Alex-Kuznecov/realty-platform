@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from geoalchemy2 import Geometry
@@ -46,6 +46,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Computed,
+    Date,
     func,
     text,
 )
@@ -114,6 +115,20 @@ class AddressLevel(str, enum.Enum):
     HOUSE = "house"  # здание
     ROOM = "room"  # помещение (квартира)
     STEAD = "stead"  # земельный участок
+
+
+class PeriodPrecision(str, enum.Enum):
+    """Точность даты сделки Росреестра."""
+
+    QUARTER = "quarter"  # квартальные наборы с 2024 года
+    MONTH = "month"  # архив до 2023 года (regDate «2011-07»)
+    DAY = "day"  # архив аренды (точная дата регистрации)
+
+
+class DealDocType(str, enum.Enum):
+    DKP = "ДКП"  # купля-продажа
+    DDU = "ДДУ"  # долевое участие (новостройки)
+    DA = "ДА"  # аренда (в наборах версии 2 и в архиве)
 
 
 class TorgiBidKind(str, enum.Enum):
@@ -447,33 +462,71 @@ class ExtractedValue(Base):
 
 
 class RosreestrDeal(Base):
-    """Строка открытых данных Росреестра о сделке. Номера дома нет, дата — квартал года.
+    """Строка открытых данных Росреестра о сделке (см. docs/rosreestr-datasets.md).
 
-    Начало и конец периода не хранятся: они однозначно выводятся из года
-    и квартала (иначе была бы транзитивная зависимость — нарушение 3НФ).
+    Номера дома и кадастрового номера нет. Дата — начало периода и его точность
+    (квартал, месяц или день): конец периода не хранится, его вычисляет
+    представление rosreestr_deal_period (иначе нарушение 3НФ).
     Место на карте — центр кадастрового квартала из cadastral_quarter.
     """
 
     __tablename__ = "rosreestr_deal"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    year: Mapped[int] = mapped_column(SmallInteger)
-    quarter: Mapped[int] = mapped_column(SmallInteger)
+    period_start: Mapped[date] = mapped_column(Date, index=True)
+    period_precision: Mapped[PeriodPrecision] = mapped_column(pg_enum(PeriodPrecision, "period_precision"))
+    deals_count: Mapped[int] = mapped_column(Integer, server_default="1")  # сколько сделок/объектов в строке
+    doc_type: Mapped[DealDocType] = mapped_column(pg_enum(DealDocType, "deal_doc_type"), index=True)
+    okato: Mapped[str | None] = mapped_column(String(11))
+    district: Mapped[str | None] = mapped_column(String(255))
+    city: Mapped[str | None] = mapped_column(String(255))
     quarter_number: Mapped[str | None] = mapped_column(ForeignKey("cadastral_quarter.number"), index=True)
     street: Mapped[str | None] = mapped_column(Text)
     kind_code: Mapped[str | None] = mapped_column(ForeignKey("object_kind.code"), index=True)
+    purpose_code: Mapped[str | None] = mapped_column(String(12), index=True)  # назначение (здания, помещения) или вид использования земли
     build_year: Mapped[int | None] = mapped_column(SmallInteger)
-    floor: Mapped[int | None] = mapped_column(SmallInteger)
+    floor_raw: Mapped[str | None] = mapped_column(String(32))  # как в файле: «05», «9-й»
+    floor: Mapped[int | None] = mapped_column(SmallInteger)  # очищенное значение
     area: Mapped[float | None] = mapped_column(Float)
-    price: Mapped[Decimal | None] = mapped_column(Numeric(16, 2))
-    contract_type: Mapped[str | None] = mapped_column(String(255))
-    is_outlier: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))  # подозрительно низкая/высокая цена
-    raw_row: Mapped[dict | None] = mapped_column(JSONB)  # архивная копия исходной строки
+    price: Mapped[Decimal | None] = mapped_column(Numeric(16, 2))  # 0 — нулевая цена: храним, в средние не включаем
+    algorithm_version: Mapped[int] = mapped_column(SmallInteger, server_default="1")  # версии 1 и 2 несравнимы
+    source_file: Mapped[str] = mapped_column(Text)  # из какого файла загружено
+    is_outlier: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+
+    wall_materials: Mapped[list[RosreestrDealWallMaterial]] = relationship(cascade="all, delete-orphan")
 
     __table_args__ = (
-        CheckConstraint("quarter BETWEEN 1 AND 4", name="quarter_range"),
-        Index("ix_deal_period", "year", "quarter"),
+        # Начало периода согласовано с его точностью: квартал начинается 1 января/апреля/июля/октября.
+        CheckConstraint(
+            "(period_precision = 'day')"
+            " OR (period_precision = 'month' AND extract(day FROM period_start) = 1)"
+            " OR (period_precision = 'quarter' AND extract(day FROM period_start) = 1"
+            "     AND extract(month FROM period_start) IN (1, 4, 7, 10))",
+            name="period_start_matches_precision",
+        ),
+        CheckConstraint("deals_count >= 1", name="deals_count_positive"),
     )
+
+
+class RosreestrDealWallMaterial(Base):
+    """Материал стен сделки. В файле их бывает несколько через «;» — по строке на значение (1НФ)."""
+
+    __tablename__ = "rosreestr_deal_wall_material"
+
+    deal_id: Mapped[int] = mapped_column(ForeignKey("rosreestr_deal.id", ondelete="CASCADE"), primary_key=True)
+    material_code: Mapped[str] = mapped_column(String(12), primary_key=True)
+
+
+class RosreestrSourceFile(Base):
+    """Загруженный файл Росреестра: по дате и размеру сборщик понимает, что файл перевыложили."""
+
+    __tablename__ = "rosreestr_source_file"
+
+    path: Mapped[str] = mapped_column(Text, primary_key=True)  # путь относительно /data-sets/
+    remote_modified: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    remote_size: Mapped[int] = mapped_column(BigInteger)
+    loaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    rows_region: Mapped[int] = mapped_column(Integer)  # сколько строк по нашим регионам загружено
 
 
 class DealMatch(Base):
@@ -647,8 +700,10 @@ WHERE r.status = 'pending' AND l.property_id IS NOT NULL;
 CREATE OR REPLACE VIEW rosreestr_deal_period AS
 SELECT
     d.*,
-    make_date(d.year, (d.quarter - 1) * 3 + 1, 1) AS period_start,
-    (make_date(d.year, (d.quarter - 1) * 3 + 1, 1) + INTERVAL '3 months' - INTERVAL '1 day')::date AS period_end
+    (d.period_start + CASE d.period_precision
+        WHEN 'quarter' THEN INTERVAL '3 months'
+        WHEN 'month' THEN INTERVAL '1 month'
+        ELSE INTERVAL '1 day' END - INTERVAL '1 day')::date AS period_end
 FROM rosreestr_deal d;
 
 -- Сделка и снятое объявление того же объекта, ближайшее по времени к кварталу сделки.
@@ -657,7 +712,7 @@ SELECT
     m.deal_id, m.property_id, m.confidence, m.method,
     (SELECT l.id FROM listing l
      WHERE l.property_id = m.property_id AND l.removed_at IS NOT NULL
-     ORDER BY abs(EXTRACT(EPOCH FROM l.removed_at - make_date(d.year, (d.quarter - 1) * 3 + 2, 15)))
+     ORDER BY abs(EXTRACT(EPOCH FROM l.removed_at - d.period_start))
      LIMIT 1) AS listing_id
 FROM deal_match m JOIN rosreestr_deal d ON d.id = m.deal_id;
 
@@ -678,7 +733,7 @@ SELECT
         WHEN EXISTS (
             SELECT 1 FROM deal_match m JOIN rosreestr_deal d ON d.id = m.deal_id
             WHERE m.property_id = l.property_id
-              AND make_date(d.year, (d.quarter - 1) * 3 + 1, 1)
+              AND d.period_start
                   BETWEEN (l.removed_at - INTERVAL '3 months')::date AND (l.removed_at + INTERVAL '9 months')::date
         ) THEN 'deal_rosreestr'
         WHEN EXISTS (

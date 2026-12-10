@@ -4,6 +4,7 @@ erDiagram
   listing ||--o{ listing_photo : "ссылки на фото"
   listing_snapshot ||--o{ extracted_value : "найдено в тексте"
   rosreestr_deal ||--o| deal_match : ""
+  rosreestr_deal ||--o{ rosreestr_deal_wall_material : "материалы стен"
   property ||--o{ deal_match : ""
   listing ||--o{ review : "объект объявления становится Спорным"
   property ||--o{ review : "кандидат на склейку"
@@ -43,14 +44,22 @@ erDiagram
   }
   rosreestr_deal {
     bigint id PK
-    int year
-    int quarter "1-4"
+    date period_start
+    enum period_precision "quarter, month, day"
+    enum doc_type "ДКП, ДДУ, ДА"
+    int deals_count
     string quarter_number FK "кадастровый квартал"
     string street
+    string purpose_code
     int build_year
     int floor
     float area
     decimal price
+    int algorithm_version "1 или 2"
+  }
+  rosreestr_deal_wall_material {
+    bigint deal_id PK,FK
+    string material_code PK
   }
   deal_match {
     bigint deal_id PK,FK
